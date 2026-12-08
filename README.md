@@ -1,138 +1,137 @@
-# RC Car Build Lab
+# RC Bench
 
-An offline, single-page build checker + behavioural circuit simulator for a 4WD
-ESP32-C6 RC car driven from Android.
+A Tinkercad-style circuit bench for the 4WD ESP32-C6 car: **drag parts, drag wires
+pin-to-pin, and see exactly what a wrong connection does** — before you solder
+anything.
 
-Open `index.html` in any modern browser. No install, no build step, no network.
-Everything is saved in `localStorage`.
+![bench](https://img.shields.io/badge/parts-12-blue) ![solver](https://img.shields.io/badge/solver-MNA-black) ![stack](https://img.shields.io/badge/React%20%2B%20Vite%20%2B%20React%20Flow-61dafb)
 
----
+## Run it
 
-## What is inside
+```bash
+npm install
+npm run dev        # http://localhost:5173
+```
 
-| Tab | What it does |
+Or build once and just open the file:
+
+```bash
+npm run build      # then double-click dist/index.html
+```
+
+`dist/` is fully static and works offline from `file://`.
+
+## Why this stack
+
+| Choice | Why |
 |---|---|
-| **Build check** | Audits your actual cart part by part and lists the missing parts, sorted by priority, with BDT estimates |
-| **Circuit** | Interactive schematic — click any block for its wiring, watch current flow change with the load |
-| **Power budget** | Change the pack / rail / PWM cap and see voltage at the motors, current, heat and runtime |
-| **Driving simulator** | Live skid-steer model: battery sag, L298N drop and heat, per-channel truth table, PWM duties |
-| **Pin map** | The exact GPIOs used, plus the battery-sense divider |
-| **Control code** | Arduino (core 3.x), MicroPython, Kotlin, and a PC test script — all matching this wiring |
-| **Build plan** | Ordered, testable build steps and a pre-drive checklist |
+| **React + Vite + TypeScript** | The bench is a stateful editor: nodes, edges, selection, a solver running on every change. React's data flow makes that manageable; Vite keeps the dev loop instant. |
+| **@xyflow/react (React Flow) v13** | Pan, zoom, drag, custom nodes, pin handles, edge routing and hit-testing are all hard to hand-roll. Flow gives them, plus a minimap. The parts and wires are just custom components. |
+| **Custom MNA solver** (no library) | The circuit is small (~15 parts). A union-find netlist + modified nodal analysis with a 6-iteration fixed point is ~200 lines, fast enough to run on every keystroke, and explainable. SPICE would be overkill and impossible to turn into "why did this break" copy. |
+| **Plain CSS** | One file, no build-time theming, full control of the part cards. |
 
-Deep links work too: `index.html#circuit`, `#sim`, `#power`, `#pins`, `#code`, `#plan`.
+The old single-page "lab" (build audit, power budget, pin map, code) still ships
+in `public/reference/` and is linked from the **Guide** button.
 
----
+## How it works
 
-## Why this stack (the "which framework" answer)
+1. **Drag a part** from the left palette onto the bench (or click to drop it).
+   Every part is shown with its **real product photo** (pulled from the
+   roboticsbd listing, stored in `public/parts/` so it works offline).
+2. **Drag from a pin to another pin** to create a wire. Any pin to any pin —
+   that is how you make mistakes on purpose.
+3. The solver runs immediately. Wires are coloured by their real voltage:
+   dead · 3.3 V · 5 V · 7.4 V · 12 V. White dots animate along wires that carry
+   current, faster with more amps.
+4. The **Problems** panel lists what is wrong, with the number that proves it.
+   Click *Show me* to jump to the offending part.
+5. Select any part and open the **Inspector** to change its values and read the
+   voltage on every one of its pins.
 
-**This site: plain HTML + CSS + vanilla JS, no framework, no bundler.**
+### Battery: 1S → 4S
 
-Reasons, in order:
+Select the pack and use the **1S / 2S / 3S / 4S** chips. Everything follows:
+the source voltage, the pack current, the buck headroom and the warnings. The
+card badge, the nominal/full/empty note in the inspector and the solver all
+update together — 4S is 16.8 V full, which is fine for the L298N and the bucks
+but still not for the 6 V motors.
 
-1. **Zero friction.** You double-click the file and it runs. For a tool you will
-   open ten times while soldering, an `npm install` + dev server is pure cost.
-2. **The hard part is not the UI.** It is the model (battery sag, L298N voltage
-   drop, motor current, skid-steer kinematics) and the SVG schematic. React does
-   not help with either — it would just add a render layer between you and the
-   canvas.
-3. **No dependency rot.** A three-year-old React app needs a toolchain upgrade
-   before it runs. This file still runs.
-4. **Everything is one `assets/app.js` away from being reusable.** The simulator
-   is `window.CarSim`, the schematic is `window.Circuit`. Both are framework
-   agnostic; you can drop them into React later without a rewrite.
+### Built-in examples
 
-**When to switch, and to what:**
-
-| If your next step is… | Use |
+| Preset | What it teaches |
 |---|---|
-| More screens, accounts, saved builds, sharing | **Vite + React + TypeScript** (keep `sim.js` as-is) |
-| 3D car / physics playground | **Three.js** (+ `cannon-es` or `rapier` for physics) |
-| Real circuit + real firmware simulation | **Wokwi** (ESP32 + L298N + motors, runs your Arduino sketch) |
-| Analog detail — ripple, dropout, thermal | **Falstad** for intuition, **ngspice / LTspice** for real numbers |
-| A phone app | **Kotlin + Jetpack Compose**, or **Flutter** if you also want iOS |
+| Reference build | The correct wiring. Copy this one. |
+| 12 V into the ESP32 | The regulator dies at 12 V on the 5 V pin. |
+| Missing ground | Every voltage looks fine; nothing works. |
+| Motors on the raw pack | 6 V motors get 10+ volts and cook. |
+| Enable pins floating | Perfect power, silent car. |
+| Blank bench | Build it yourself. |
 
-Honest limit of this page: it is a *behavioural* model, not SPICE. It gets the
-voltage drops, current draw, sag and heat in the right ballpark so you can make
-design decisions. It will not tell you the exact ripple on the 5 V rail — a
-multimeter and a scope will.
+Deep links: `?p=esp12v`, `?p=nognd`, `?p=rawmotors`, `?p=enfloat`, and
+`?p=reference&sel=drv` to open a specific part.
 
----
+## What the solver models
 
-## What the audit found (short version)
+* **Nets** — union-find over wires; a *Power rail* part shorts all of its pins.
+* **MNA** — resistors + ideal voltage sources, Gaussian elimination with partial
+  pivoting. 6 fixed-point iterations settle diodes, bucks and the driver.
+* **Battery** 4.2 V/cell with 60 mΩ/cell internal resistance.
+* **Buck** — output is an ideal source; input resistance is sized from the output
+  power, so power is conserved and the battery current is realistic.
+* **L298N** — 1.8 V saturation drop, 0.15 Ω per output, output power reflected
+  into VS, plus quiescent logic draw.
+* **ESP32** — 5 V pin is a 33 Ω load; 3V3 and the GPIOs are 3.3 V sources that
+  only exist when the chip is powered *and* grounded.
+* **Motor** — 7.5 Ω (a loaded motor, not a free-running one).
 
-Your cart cannot power on as ordered. Three hard blockers:
+### Checks it makes
 
-1. **4S holder + 3 cells = open circuit.** Nothing works, 0 V.
-2. **The 4S charger would push a 3-cell pack to 5.6 V per cell.** Do not connect it.
-   These boards also do not balance.
-3. **No 5 V regulator.** The ESP32-C6 needs 5 V in; there is nothing to make it
-   from an 11–12 V pack.
+Over/under-voltage on the ESP32 5 V and 3V3 pins · GPIO above 3.6 V · motor above
+6.4/7.5 V · L298N VS, 5 V and logic inputs · buck set above its input (cannot
+boost) · buck overload · two outputs shorted on one net · dead short across the
+pack · fuse would blow · BMS cut-off · pack sag · ground pins not on the common
+ground · open circuit · driver with no motor supply · enable pins floating · no
+fuse fitted · capacitor over-voltage.
 
-Plus one design problem:
+Deliberately **not** modelled: switching ripple, motor back-EMF and mechanics,
+inductance, thermal runaway over time. It is a wiring tutor, not a simulator for
+sign-off.
 
-4. **12.6 V into 6 V TT motors.** The L298N drops 1.4–2.5 V, so a buck set to
-   **7.4 V** puts ~5.6 V at the motors. That is the whole trick.
+## Adding a part
 
-### Recommended power tree
+Edit `src/lib/parts.tsx`:
 
-```
-3S 18650 pack (3 cells, 11.1 V nom / 12.6 V full)
-  └─ 3S 20 A BMS
-      └─ 5 A fuse
-          └─ main switch
-              ├─ 5 A adjustable buck → 7.4 V → L298N VS
-              │                            └─ L298N 5V pin (jumper OFF)
-              └─ 5 V 3 A buck → ESP32-C6 5V (+ ESP32-CAM if used)
-```
-
-### Extra parts to buy (~BDT 1,870)
-
-5 V buck, 5 A adjustable buck, 3S holder, 3S BMS, 12.6 V charger, 5 A fuse +
-holder, 10 A switch, 18 AWG wire + dupont + XT30, 2.54 mm headers, USB-TTL (only
-for the ESP32-CAM), 100k/33k for battery sensing, standoffs.
-
----
-
-## Pin map
-
-| Function | Pin |
-|---|---|
-| ENA (left PWM) | GPIO6 |
-| IN1 / IN2 (left dir) | GPIO0 / GPIO1 |
-| IN3 / IN4 (right dir) | GPIO2 / GPIO3 |
-| ENB (right PWM) | GPIO7 |
-| Battery sense | GPIO4 (100k / 33k divider) |
-
-20 kHz PWM, 8-bit. Avoid GPIO4/5/8/9/15 for anything that must be a known level
-at boot, and never touch GPIO12/13 (USB).
-
----
-
-## Model assumptions (so you can argue with them)
-
-* TT motor: 200 RPM @ 6 V no-load, 1.4 A stall, 0.13 A free-running.
-* L298N: dropout `1.35 + 0.42 × I_channel` V, clamped 1.35–3.4 V.
-* Buck converters: 88 % efficient (motor), 85 % (logic).
-* Cell: 3.7 V nominal, 4.2 V full, 3.15 V empty, 45 mΩ internal resistance.
-* Runtime assumes a fresh, matched pack at 25 °C. Real cells lose capacity with
-  current, age and cold.
-
-If your parts differ, change the numbers in `assets/sim.js` (`DEFAULTS`, the
-`MOTOR_*` constants) and everything on the site follows.
-
----
-
-## Files
-
-```
-index.html            layout and copy
-assets/styles.css     theme
-assets/data.js        cart audit, missing parts, pin map, roadmap, per-part notes
-assets/sim.js         car + electrical model (window.CarSim)
-assets/circuit.js     SVG schematic builder + flow animation (window.Circuit)
-assets/app.js         UI wiring, canvas renderer, persistence
+```ts
+{
+  type: 'relay',
+  name: 'Relay module',
+  cat: 'Control',
+  w: 160, h: 120,
+  pins: [P('in', 'IN', 'sig', 'l'), P('vcc', '5V', 'p5', 'l'), P('gnd', 'GND', 'gnd', 'l')],
+  props: [{ key: 'nc', label: 'Normally closed', kind: 'bool' }],
+  defaults: { nc: true },
+  desc: '…', tip: '…',
+}
 ```
 
-Placeholder prices are BD-market estimates. Verify the 4S/3S charger and BMS
-wiring against the silkscreen before you plug anything in.
+Then add its electrical behaviour in `src/lib/solver.ts` (`buildElements`) and any
+rule you want in the diagnostics block. The UI picks the part up automatically —
+palette, cards, inspector and pin table are all generated from the definition.
+
+## Layout
+
+```
+src/
+  App.tsx                 state, wiring, presets, persistence
+  styles.css              the whole look
+  components/
+    PartNode.tsx          the part card + pin handles
+    WireEdge.tsx          voltage-coloured, current-animated wires
+    Palette.tsx           searchable parts list
+    Inspector.tsx         live pin voltages, editable props
+    Issues.tsx            the problems panel
+  lib/
+    parts.tsx             geometry, pins, props, icons
+    solver.ts             netlist + MNA + diagnostics
+    presets.ts            reference and broken examples
+```
